@@ -92,6 +92,7 @@ class elfio
         header          = std::move( other.header );
         sections_       = std::move( other.sections_ );
         segments_       = std::move( other.segments_ );
+        pstream         = std::move( other.pstream );
         convertor       = std::move( other.convertor );
         addr_translator = std::move( other.addr_translator );
         compression     = std::move( other.compression );
@@ -112,6 +113,7 @@ class elfio
             header           = std::move( other.header );
             sections_        = std::move( other.sections_ );
             segments_        = std::move( other.segments_ );
+            pstream          = std::move( other.pstream );
             convertor        = std::move( other.convertor );
             addr_translator  = std::move( other.addr_translator );
             current_file_pos = other.current_file_pos;

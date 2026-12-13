@@ -552,6 +552,46 @@ TEST( ELFIOTest, move_constructor_and_assignment )
     EXPECT_EQ( r2.segments[1]->get_memory_size(), seg_size );
 }
 
+////////////////////////////////////////////////////////////////////////////////
+TEST( ELFIOTest, move_constructor_and_assignment_lazy )
+{
+    elfio reference;
+    ASSERT_EQ( reference.load( "elf_examples/hello_64" ), true );
+    const section* ref_sec = reference.sections[".text"];
+    const segment* ref_seg = reference.segments[1];
+    ASSERT_NE( ref_sec->get_data(), nullptr );
+    ASSERT_NE( ref_seg->get_data(), nullptr );
+    const std::string sec_data( ref_sec->get_data(), ref_sec->get_size() );
+    const std::string seg_data( ref_seg->get_data(), ref_seg->get_file_size() );
+
+    // The lazily loaded data has to be readable after the source is destroyed
+    std::vector<elfio> v;
+    {
+        elfio r1;
+        ASSERT_EQ( r1.load( "elf_examples/hello_64", true ), true );
+        v.emplace_back( std::move( r1 ) );
+    }
+    const section* sec = v[0].sections[".text"];
+    const segment* seg = v[0].segments[1];
+    ASSERT_NE( sec->get_data(), nullptr );
+    ASSERT_NE( seg->get_data(), nullptr );
+    EXPECT_EQ( std::string( sec->get_data(), sec->get_size() ), sec_data );
+    EXPECT_EQ( std::string( seg->get_data(), seg->get_file_size() ), seg_data );
+
+    elfio r2;
+    {
+        elfio r3;
+        ASSERT_EQ( r3.load( "elf_examples/hello_64", true ), true );
+        r2 = std::move( r3 );
+    }
+    sec = r2.sections[".text"];
+    seg = r2.segments[1];
+    ASSERT_NE( sec->get_data(), nullptr );
+    ASSERT_NE( seg->get_data(), nullptr );
+    EXPECT_EQ( std::string( sec->get_data(), sec->get_size() ), sec_data );
+    EXPECT_EQ( std::string( seg->get_data(), seg->get_file_size() ), seg_data );
+}
+
 TEST( ELFIOTest, address_translation_test )
 {
     std::vector<address_translation> ranges;
