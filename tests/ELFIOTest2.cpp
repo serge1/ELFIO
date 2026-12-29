@@ -27,6 +27,8 @@ THE SOFTWARE.
 
 #include <gtest/gtest.h>
 #include <elfio/elfio.hpp>
+#include <cstring>
+#include <sstream>
 
 using namespace ELFIO;
 
@@ -577,4 +579,120 @@ TEST( ELFIOTest, address_translation_test )
     EXPECT_EQ( tr[1710], 1710 );
     EXPECT_EQ( tr[2710], 2710 );
     EXPECT_EQ( tr[3710], 3710 );
+}
+////////////////////////////////////////////////////////////////////////////////
+TEST( ELFIOTest, unaligned_symtab_sh_entsize )
+{
+    auto append_struct = []( std::string& out, const auto& value ) {
+        const size_t pos = out.size();
+        out.resize( pos + sizeof( value ) );
+        std::memcpy( out.data() + pos, &value, sizeof( value ) );
+    };
+
+    const std::string shstrtab( "\0.shstrtab\0.strtab\0.symtab\0", 27 );
+    const std::string strtab( "\0foo\0", 5 );
+
+    // 2 symbol entries with non-8-byte-aligned stride sh_entsize = 25.
+    std::string symtab( 50, '\0' );
+    Elf64_Sym   sym1{};
+    sym1.st_name  = 1;
+    sym1.st_info  = ELF_ST_INFO( STB_GLOBAL, STT_FUNC );
+    sym1.st_other = 0;
+    sym1.st_shndx = 1;
+    sym1.st_value = 0x10;
+    sym1.st_size  = 0x20;
+    std::memcpy( symtab.data() + 25, &sym1, sizeof( sym1 ) );
+
+    const Elf64_Off shstrtab_off = sizeof( Elf64_Ehdr );
+    const Elf64_Off strtab_off   = shstrtab_off + shstrtab.size();
+    const Elf64_Off symtab_off =
+        ( strtab_off + strtab.size() + 7u ) & ~Elf64_Off{ 7u };
+    const Elf64_Off shdr_off =
+        ( symtab_off + symtab.size() + 7u ) & ~Elf64_Off{ 7u };
+
+    Elf64_Ehdr ehdr{};
+    ehdr.e_ident[EI_MAG0]    = ELFMAG0;
+    ehdr.e_ident[EI_MAG1]    = ELFMAG1;
+    ehdr.e_ident[EI_MAG2]    = ELFMAG2;
+    ehdr.e_ident[EI_MAG3]    = ELFMAG3;
+    ehdr.e_ident[EI_CLASS]   = ELFCLASS64;
+    ehdr.e_ident[EI_DATA]    = ELFDATA2LSB;
+    ehdr.e_ident[EI_VERSION] = EV_CURRENT;
+    ehdr.e_type              = ET_REL;
+    ehdr.e_machine           = EM_BPF;
+    ehdr.e_version           = EV_CURRENT;
+    ehdr.e_shoff             = shdr_off;
+    ehdr.e_ehsize            = sizeof( Elf64_Ehdr );
+    ehdr.e_shentsize         = sizeof( Elf64_Shdr );
+    ehdr.e_shnum             = 4;
+    ehdr.e_shstrndx          = 1;
+
+    Elf64_Shdr sh_null{};
+
+    Elf64_Shdr sh_shstr{};
+    sh_shstr.sh_name      = 1;
+    sh_shstr.sh_type      = SHT_STRTAB;
+    sh_shstr.sh_offset    = shstrtab_off;
+    sh_shstr.sh_size      = shstrtab.size();
+    sh_shstr.sh_addralign = 1;
+
+    Elf64_Shdr sh_str{};
+    sh_str.sh_name      = 11;
+    sh_str.sh_type      = SHT_STRTAB;
+    sh_str.sh_offset    = strtab_off;
+    sh_str.sh_size      = strtab.size();
+    sh_str.sh_addralign = 1;
+
+    Elf64_Shdr sh_sym{};
+    sh_sym.sh_name      = 19;
+    sh_sym.sh_type      = SHT_SYMTAB;
+    sh_sym.sh_offset    = symtab_off;
+    sh_sym.sh_size      = symtab.size();
+    sh_sym.sh_link      = 2;
+    sh_sym.sh_info      = 1;
+    sh_sym.sh_addralign = 8;
+    sh_sym.sh_entsize   = 25;
+
+    std::string elf;
+    append_struct( elf, ehdr );
+    elf.append( shstrtab );
+    elf.append( strtab );
+    elf.resize( static_cast<size_t>( symtab_off ), '\0' );
+    elf.append( symtab );
+    elf.resize( static_cast<size_t>( shdr_off ), '\0' );
+    append_struct( elf, sh_null );
+    append_struct( elf, sh_shstr );
+    append_struct( elf, sh_str );
+    append_struct( elf, sh_sym );
+
+    std::istringstream iss( elf );
+    elfio              reader;
+    ASSERT_TRUE( reader.load( iss ) );
+
+    const section* symsec = reader.sections[".symtab"];
+    ASSERT_NE( symsec, nullptr );
+
+    const_symbol_section_accessor syms( reader, symsec );
+    std::string                   name;
+    Elf64_Addr                    value = 0;
+    Elf_Xword                     size  = 0;
+    unsigned char                 bind  = 0;
+    unsigned char                 type  = 0;
+    Elf_Half                      shndx = 0;
+    unsigned char                 other = 0;
+
+    ASSERT_TRUE(
+        syms.get_symbol( 1, name, value, size, bind, type, shndx, other ) );
+    EXPECT_EQ( name, "foo" );
+    EXPECT_EQ( value, Elf64_Addr{ 0x10 } );
+    EXPECT_EQ( size, Elf_Xword{ 0x20 } );
+    EXPECT_EQ( bind, STB_GLOBAL );
+    EXPECT_EQ( type, STT_FUNC );
+
+    name.clear();
+    size = 0;
+    ASSERT_TRUE( syms.get_symbol( Elf64_Addr{ 0x10 }, name, size, bind, type,
+                                  shndx, other ) );
+    EXPECT_EQ( name, "foo" );
+    EXPECT_EQ( size, Elf_Xword{ 0x20 } );
 }

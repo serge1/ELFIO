@@ -23,6 +23,8 @@ THE SOFTWARE.
 #ifndef ELFIO_SYMBOLS_HPP
 #define ELFIO_SYMBOLS_HPP
 
+#include <cstring>
+
 namespace ELFIO {
 
 //------------------------------------------------------------------------------
@@ -540,13 +542,18 @@ template <class S> class symbol_section_accessor_template
     bool generic_search_symbols( std::function<bool( const T* )> match,
                                  Elf_Xword&                      idx ) const
     {
+        const char* data = symbol_section->get_data();
+        if ( data == nullptr ||
+             symbol_section->get_entry_size() < sizeof( T ) ) {
+            return false;
+        }
+
         for ( Elf_Xword i = 0; i < get_symbols_num(); i++ ) {
-            const T* symPtr = generic_get_symbol_ptr<T>( i );
+            T sym{};
+            std::memcpy( &sym, data + i * symbol_section->get_entry_size(),
+                         sizeof( T ) );
 
-            if ( symPtr == nullptr )
-                return false;
-
-            if ( match( symPtr ) ) {
+            if ( match( &sym ) ) {
                 idx = i;
                 return true;
             }
@@ -581,9 +588,11 @@ template <class S> class symbol_section_accessor_template
 
         if ( nullptr != symbol_section->get_data() &&
              index < get_symbols_num() ) {
-            const auto* pSym = reinterpret_cast<const T*>(
-                symbol_section->get_data() +
-                index * symbol_section->get_entry_size() );
+            T sym{};
+            std::memcpy( &sym,
+                         symbol_section->get_data() +
+                             index * symbol_section->get_entry_size(),
+                         sizeof( T ) );
 
             const auto& convertor = elf_file.get_convertor();
 
@@ -591,16 +600,16 @@ template <class S> class symbol_section_accessor_template
                 elf_file.sections[get_string_table_index()];
             string_section_accessor str_reader( string_section );
             const char*             pStr =
-                str_reader.get_string( ( *convertor )( pSym->st_name ) );
+                str_reader.get_string( ( *convertor )( sym.st_name ) );
             if ( nullptr != pStr ) {
                 name = pStr;
             }
-            value         = ( *convertor )( pSym->st_value );
-            size          = ( *convertor )( pSym->st_size );
-            bind          = ELF_ST_BIND( pSym->st_info );
-            type          = ELF_ST_TYPE( pSym->st_info );
-            section_index = ( *convertor )( pSym->st_shndx );
-            other         = pSym->st_other;
+            value         = ( *convertor )( sym.st_value );
+            size          = ( *convertor )( sym.st_size );
+            bind          = ELF_ST_BIND( sym.st_info );
+            type          = ELF_ST_TYPE( sym.st_info );
+            section_index = ( *convertor )( sym.st_shndx );
+            other         = sym.st_other;
 
             ret = true;
         }
