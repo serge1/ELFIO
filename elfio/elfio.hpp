@@ -31,6 +31,7 @@ THE SOFTWARE.
 #include <array>
 #include <vector>
 #include <deque>
+#include <limits>
 #include <memory>
 
 #include <elfio/elf_types.hpp>
@@ -564,14 +565,26 @@ class elfio
             return false;
         }
 
+        const Elf64_Off max_stream_off = static_cast<Elf64_Off>(
+            std::numeric_limits<std::streamoff>::max() );
+        if ( num != 0 &&
+             ( offset > max_stream_off ||
+               static_cast<Elf64_Off>( num ) * entry_size >
+                   max_stream_off - offset ) ) {
+            return false;
+        }
+
         for ( Elf_Half i = 0; i < num; ++i ) {
             section* sec = create_section();
+
+            const Elf64_Off entry_offset =
+                offset + static_cast<Elf64_Off>( i ) * entry_size;
 
             // Load return value is ignored here
             // This allows retrieval of information from corrupted sections
             sec->load( stream,
-                       static_cast<std::streamoff>( offset ) +
-                           static_cast<std::streampos>( i ) * entry_size,
+                       static_cast<std::streampos>(
+                           static_cast<std::streamoff>( entry_offset ) ),
                        is_lazy );
             // To mark that the section is not permitted to reassign address
             // during layout calculation
@@ -634,6 +647,15 @@ class elfio
             return false;
         }
 
+        const Elf64_Off max_stream_off = static_cast<Elf64_Off>(
+            std::numeric_limits<std::streamoff>::max() );
+        if ( num != 0 &&
+             ( offset > max_stream_off ||
+               static_cast<Elf64_Off>( num ) * entry_size >
+                   max_stream_off - offset ) ) {
+            return false;
+        }
+
         std::vector<Elf64_Addr> offsets;
         for ( const auto &psec : sections) {
             offsets.emplace_back( psec->get_offset() );
@@ -657,9 +679,12 @@ class elfio
 
             segment* seg = segments_.back().get();
 
+            const Elf64_Off entry_offset =
+                offset + static_cast<Elf64_Off>( i ) * entry_size;
+
             if ( !seg->load( stream,
-                             static_cast<std::streamoff>( offset ) +
-                                 static_cast<std::streampos>( i ) * entry_size,
+                             static_cast<std::streampos>(
+                                 static_cast<std::streamoff>( entry_offset ) ),
                              is_lazy ) ||
                  stream.fail() ) {
                 segments_.pop_back();

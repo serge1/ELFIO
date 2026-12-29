@@ -27,6 +27,9 @@ THE SOFTWARE.
 
 #include <gtest/gtest.h>
 #include <elfio/elfio.hpp>
+#include <cstring>
+#include <limits>
+#include <sstream>
 
 using namespace ELFIO;
 
@@ -577,4 +580,75 @@ TEST( ELFIOTest, address_translation_test )
     EXPECT_EQ( tr[1710], 1710 );
     EXPECT_EQ( tr[2710], 2710 );
     EXPECT_EQ( tr[3710], 3710 );
+}
+////////////////////////////////////////////////////////////////////////////////
+TEST( ELFIOTest, streamoff_overflow_sections_and_segments )
+{
+    auto build_ehdr = []( Elf64_Off e_phoff, Elf64_Off e_shoff,
+                          Elf_Half e_phentsize, Elf_Half e_phnum,
+                          Elf_Half e_shentsize, Elf_Half e_shnum ) {
+        Elf64_Ehdr ehdr{};
+        ehdr.e_ident[EI_MAG0]    = ELFMAG0;
+        ehdr.e_ident[EI_MAG1]    = ELFMAG1;
+        ehdr.e_ident[EI_MAG2]    = ELFMAG2;
+        ehdr.e_ident[EI_MAG3]    = ELFMAG3;
+        ehdr.e_ident[EI_CLASS]   = ELFCLASS64;
+        ehdr.e_ident[EI_DATA]    = ELFDATA2LSB;
+        ehdr.e_ident[EI_VERSION] = EV_CURRENT;
+        ehdr.e_type              = ET_REL;
+        ehdr.e_machine           = EM_BPF;
+        ehdr.e_version           = EV_CURRENT;
+        ehdr.e_phoff             = e_phoff;
+        ehdr.e_shoff             = e_shoff;
+        ehdr.e_ehsize            = sizeof( Elf64_Ehdr );
+        ehdr.e_phentsize         = e_phentsize;
+        ehdr.e_phnum             = e_phnum;
+        ehdr.e_shentsize         = e_shentsize;
+        ehdr.e_shnum             = e_shnum;
+        ehdr.e_shstrndx          = SHN_UNDEF;
+
+        std::string bytes( sizeof( ehdr ), '\0' );
+        std::memcpy( bytes.data(), &ehdr, sizeof( ehdr ) );
+        return bytes;
+    };
+
+    const Elf64_Off max_off =
+        static_cast<Elf64_Off>( std::numeric_limits<std::streamoff>::max() );
+
+    // 1. e_shoff == INT64_MAX with e_shnum == 2 must not overflow std::streamoff.
+    {
+        const std::string elf = build_ehdr( 0, max_off, 0, 0,
+                                            sizeof( Elf64_Shdr ), 2 );
+        std::istringstream iss( elf );
+        elfio              reader;
+        (void)reader.load( iss );
+        EXPECT_EQ( reader.sections.size(), 0u );
+    }
+
+    // 2. e_phoff == INT64_MAX with e_phnum == 2 must not overflow std::streamoff.
+    {
+        std::string elf = build_ehdr( max_off, 0, sizeof( Elf64_Phdr ), 2, 0,
+                                      0 );
+        elf.append( sizeof( Elf64_Phdr ), '\0' );
+        std::istringstream               iss( elf );
+        elfio                            reader;
+        std::vector<address_translation> trans{
+            address_translation( max_off, sizeof( Elf64_Phdr ),
+                                 sizeof( Elf64_Ehdr ) ),
+        };
+        reader.set_address_translation( trans );
+        EXPECT_FALSE( reader.load( iss ) );
+        EXPECT_EQ( reader.segments.size(), 0u );
+    }
+
+    // 3. e_shoff > INT64_MAX must be rejected rather than wrapping negative.
+    {
+        const std::string elf = build_ehdr(
+            0, std::numeric_limits<Elf64_Off>::max() - 16u, 0, 0,
+            sizeof( Elf64_Shdr ), 2 );
+        std::istringstream iss( elf );
+        elfio              reader;
+        (void)reader.load( iss );
+        EXPECT_EQ( reader.sections.size(), 0u );
+    }
 }
